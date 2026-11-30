@@ -308,10 +308,11 @@ public class EMFResourceFactoryWhiteboardTest {
 		ServiceRegistration<Factory> registrationTwo = bc.registerService(Factory.class, factoryTwoMock, properties);
 		
 		assertNotNull(factoryTwoAware.waitForService(1000l));
-		
+
+		// equal ranking: the lower service.id keeps the key, the later registration does not overwrite it (#140)
 		fooBarFactory = rs.getResourceFactoryRegistry().getContentTypeToFactoryMap().get("foo/bar");
 		assertNotNull(fooBarFactory);
-		assertEquals(factoryTwoMock, fooBarFactory);
+		assertEquals(factoryOneMock, fooBarFactory);
 		
 		configuratorName = rsfReference.getProperty(EMFNamespaces.EMF_CONFIGURATOR_NAME);
 		assertNotNull(configuratorName);
