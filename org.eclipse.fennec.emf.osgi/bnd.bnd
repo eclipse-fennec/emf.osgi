@@ -23,7 +23,9 @@
 -jpms-module-info:	
 
 -sub: *.bnd
--testpath: ${junit}
+-testpath: \
+	${junit},\
+	org.osgi.util.function;version=latest
 
 # The parentRegistry reference of ConfigurationEPackageRegistryComponent moved into the
 # constructor (#106), which drops its bind methods. Baselining reports that as a MAJOR change
