@@ -26,6 +26,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 
 import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EPackage;
+import org.eclipse.emf.ecore.EcoreFactory;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.fennec.emf.osgi.ResourceSetFactory;
@@ -121,6 +123,30 @@ public class EObjectRegistryIntegrationTest {
 		configurations.add(configuration);
 	}
 
+	private void createGatedProviderConfig(String providerName, Path location, String... requiredNsUris)
+			throws Exception {
+		Configuration configuration = configurationAdmin.createFactoryConfiguration("FileEObjectProvider", "?");
+		Dictionary<String, Object> props = new Hashtable<>();
+		props.put(EObjectRegistryConstants.EMF_EOBJECT_PROVIDER_NAME, providerName);
+		props.put("locations", new String[] { location.toAbsolutePath().toString() });
+		props.put("key.feature", "firstName");
+		props.put("file.extensions", new String[] { "basic" });
+		props.put("required.nsuris", requiredNsUris);
+		configuration.update(props);
+		configurations.add(configuration);
+	}
+
+	/** Registers a bare {@link EPackage} service, standing in for a model bundle that starts late. */
+	private void registerLateEPackage(String nsUri) {
+		EPackage ePackage = EcoreFactory.eINSTANCE.createEPackage();
+		ePackage.setName("late");
+		ePackage.setNsPrefix("late");
+		ePackage.setNsURI(nsUri);
+		Dictionary<String, Object> props = new Hashtable<>();
+		props.put(EMFNamespaces.EMF_MODEL_NSURI, nsUri);
+		registrations.add(ctx.registerService(EPackage.class, ePackage, props));
+	}
+
 	private void createRegistryConfig(String registryName, String providerName) throws Exception {
 		Configuration configuration = configurationAdmin.createFactoryConfiguration("EObjectRegistry", "?");
 		Dictionary<String, Object> props = new Hashtable<>();
@@ -177,6 +203,38 @@ public class EObjectRegistryIntegrationTest {
 			assertThat(registry.getName()).isEqualTo("persons-gating");
 			assertThat(registry.get("Emil")).isPresent();
 			assertThat(registry.getEntry("Emil").orElseThrow().source()).isEqualTo("persons-gating-files");
+		} finally {
+			registryTracker.close();
+		}
+	}
+
+	/**
+	 * Issue #142: a provider whose files need a model that is not registered yet must hold its load
+	 * instead of logging a {@code PackageNotFoundException}, skipping the files and publishing an
+	 * empty registry that nothing fills again. Only a real container proves the half that matters:
+	 * SCR delivers the {@link EPackage} service that appears <em>after</em> the provider was
+	 * activated, and the gate opens on it.
+	 */
+	@Test
+	public void testProviderWaitsForARequiredEPackage() throws Exception {
+		Path dir = Files.createTempDirectory("eobject-registry-itest");
+		writePersonFixture(dir, "persons.basic", "Emil");
+		String lateNsUri = "http://fennec.eclipse.org/itest/late/1.0";
+
+		createGatedProviderConfig("persons-gated-files", dir, lateNsUri);
+		createRegistryConfig("persons-gated", "persons-gated-files");
+		ServiceTracker<EObjectRegistry, EObjectRegistry> registryTracker = tracker(EObjectRegistry.class,
+				"persons-gated");
+		try {
+			assertThat(registryTracker.waitForService(1_000))
+					.as("no registry service while a required EPackage is missing - not an empty one").isNull();
+
+			registerLateEPackage(lateNsUri);
+
+			EObjectRegistry registry = registryTracker.waitForService(10_000);
+			assertThat(registry).as("the registry publishes once the required EPackage arrives").isNotNull();
+			assertThat(registry.get("Emil")).as("the files are read then, not lost until the next restart")
+					.isPresent();
 		} finally {
 			registryTracker.close();
 		}
