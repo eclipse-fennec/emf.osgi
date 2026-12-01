@@ -34,6 +34,12 @@ public @interface FileEObjectProviderConfig {
 			+ "(directories are walked recursively). An empty list is a valid, empty initial state.")
 	String[] locations() default {};
 
+	@AttributeDefinition(name = "Required nsURIs", required = false, description = "nsURIs of the EPackages the "
+			+ "files need. The provider loads nothing until every one of them is registered as an EPackage service, "
+			+ "then loads once - so a model bundle that starts after the provider no longer costs the content. "
+			+ "An empty list (the default) loads at once, whatever is registered.")
+	String[] required_nsuris() default {};
+
 	@AttributeDefinition(name = "Key feature", required = false, description = "Optional attribute name whose value "
 			+ "becomes the entry key (e.g. an id attribute). Empty: keys are <fileName>#<uriFragment>.")
 	String key_feature() default "";

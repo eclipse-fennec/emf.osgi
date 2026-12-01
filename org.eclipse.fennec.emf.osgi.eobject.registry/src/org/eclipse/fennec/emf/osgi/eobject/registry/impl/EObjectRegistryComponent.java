@@ -18,6 +18,8 @@ import java.util.Dictionary;
 import java.util.Hashtable;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -118,6 +120,18 @@ public class EObjectRegistryComponent {
 	private void initialLoad(EObjectProvider initialProvider) {
 		try {
 			initialProvider.load(registry).join();
+		} catch (CancellationException | CompletionException e) {
+			Throwable cause = e instanceof CompletionException && e.getCause() != null ? e.getCause() : e;
+			if (cause instanceof CancellationException) {
+				// a provider that is waiting for something and goes away - typically a shutdown -
+				// is not a failure: it abandons the load instead of letting us block on it
+				logger.info(() -> String.format("Registry %s: initial load abandoned (%s) - the registry stays "
+						+ "unpublished", config.name(), cause.getMessage()));
+			} else {
+				logger.log(Level.SEVERE, String.format(
+						"Registry %s: initial load failed - the registry stays unpublished", config.name()), cause);
+			}
+			return;
 		} catch (Exception e) {
 			logger.log(Level.SEVERE, String.format(
 					"Registry %s: initial load failed - the registry stays unpublished", config.name()), e);

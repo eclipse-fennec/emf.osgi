@@ -67,7 +67,8 @@ Three factory configurations (OSGi Configurator JSON), nothing else:
     "emf.eobject.provider.name": "mapping-files",
     "locations": [ "/opt/app/mappings" ],
     "key.feature": "mid",
-    "file.extensions": [ "xmi", "mapping" ]
+    "file.extensions": [ "xmi", "mapping" ],
+    "required.nsuris": [ "https://fennec.eclipse.org/sensinact/mapping/1.0" ]
   },
 
   "EObjectRegistry~mappings": {
@@ -81,6 +82,46 @@ Three factory configurations (OSGi Configurator JSON), nothing else:
   }
 }
 ```
+
+### Waiting for the models (`required.nsuris`)
+
+A file can only be read once the `EPackage` it uses is registered. The provider and the
+model bundle are both DS components, and neither the bundle start order nor the moment
+a factory configuration arrives is under a deployment's control — so without a gate the
+provider can walk its locations seconds too early, log a `PackageNotFoundException`,
+skip the file and publish an **empty registry that nothing ever fills again**:
+
+```
+WARNING: Provider deployment-files: cannot load …/deployment-history-tuning.xmi - skipping this file
+… PackageNotFoundException: Package with uri '…/deployment/1.0' not found
+INFO: Registry event-atlas-deployment: initial load complete (0 entries) - services published
+```
+
+`required.nsuris` states which models the files need:
+
+```json
+"required.nsuris": [ "https://fennec.eclipse.org/sensinact/mapping/1.0" ]
+```
+
+The provider then loads **nothing** until every listed nsURI is registered as an
+`EPackage` service, and loads **once** as soon as the last one is. Because the registry
+publishes only after its initial provider's load completed, the registry services stay
+absent for that whole time rather than appearing empty — the absent service is the
+signal, as everywhere else here. While the gate is closed the provider logs what it is
+waiting for at `INFO`, so a nsURI typo shows up as a named missing model instead of as
+silence.
+
+The gate is deliberately a statement, not a guess: a retry on `PackageNotFoundException`
+cannot tell a model that is late from one that is absent. It is also one-shot — a model
+that is uninstalled again after the load does not undo the load.
+
+| Setting | Effect |
+|---|---|
+| absent / `[]` | load at once, whatever is registered (the behaviour before this option) |
+| `[ "<nsURI>", … ]` | hold the load until every one of them is a registered `EPackage` service |
+
+An nsURI that never arrives keeps the registry unpublished — which is the intended
+outcome: content the consumers cannot type is not content they can use.
 
 ### Which files a directory contributes
 
@@ -470,6 +511,7 @@ plane.
 | `emf.eobject.registry.content.types` | registry services (optional) | declared content types for discovery |
 | `emf.nsURI` | entry properties | the model the entry's content belongs to |
 | `emf.fingerprint` | entry properties | the **model version** the content was derived from. Present ⇒ the aspect is placed on that version only; absent ⇒ version-independent, placed on every live version. Mandatory for content holding references into the model. |
+| `required.nsuris` | file provider configuration | nsURIs whose `EPackage` services must be registered before the provider loads; empty loads at once |
 | `file.location` | entry properties (file provider) | absolute path the entry was loaded from |
 
 Constants: `EObjectRegistryConstants` (registry bundle), `FileEObjectProvider.PROP_*`.
