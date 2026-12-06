@@ -37,7 +37,31 @@ public class EMFNamespaces {
 	 * target filter {@code (osgi.condition.id=fennec.emf.runtime.java24plus)}.
 	 */
 	public static final String RUNTIME_JAVA_24_PLUS_CONDITION_ID = "fennec.emf.runtime.java24plus"; //$NON-NLS-1$
-	
+
+	/**
+	 * {@code osgi.condition.id} of the {@link org.osgi.service.condition.Condition} that lists the
+	 * delegates the delegate whiteboards have put into EMF's global delegate registries. It is
+	 * registered from start on, with empty lists. A delegate URI appears in its list only after the
+	 * delegate is in the registry, and leaves the list before the delegate leaves the registry.
+	 * <p>
+	 * A component that needs a delegate binds the condition with a target such as
+	 * {@code (&(osgi.condition.id=org.eclipse.fennec.emf.osgi.delegates)(emf.validation.delegate=<uri>))}.
+	 *
+	 * @see #EMF_VALIDATION_DELEGATE
+	 * @see #EMF_SETTING_DELEGATE
+	 * @see #EMF_INVOCATION_DELEGATE
+	 * @see #EMF_CONVERSION_DELEGATE
+	 */
+	public static final String DELEGATES_CONDITION_ID = "org.eclipse.fennec.emf.osgi.delegates"; //$NON-NLS-1$
+	/** Delegates condition property (String+): URIs of the registered validation delegates */
+	public static final String EMF_VALIDATION_DELEGATE = "emf.validation.delegate"; //$NON-NLS-1$
+	/** Delegates condition property (String+): URIs of the registered setting delegate factories */
+	public static final String EMF_SETTING_DELEGATE = "emf.setting.delegate"; //$NON-NLS-1$
+	/** Delegates condition property (String+): URIs of the registered operation invocation delegate factories */
+	public static final String EMF_INVOCATION_DELEGATE = "emf.invocation.delegate"; //$NON-NLS-1$
+	/** Delegates condition property (String+): URIs of the registered conversion delegate factories */
+	public static final String EMF_CONVERSION_DELEGATE = "emf.conversion.delegate"; //$NON-NLS-1$
+
 	/**
 	 * Attribute name constants for {@link EMFConfigurator} annotation
 	 */

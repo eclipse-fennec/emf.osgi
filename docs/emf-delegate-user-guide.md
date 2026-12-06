@@ -578,13 +578,45 @@ No additional configuration is needed. When your bundle starts:
 1. OSGi DS activates your component and registers it as a service
 2. Fennec EMF OSGi's whiteboard populator detects the service (matched by `configuratorType`)
 3. The populator calls `Registry.INSTANCE.put(configuratorName, yourService)`
-4. EMF can now resolve your delegate when model elements are accessed
+4. The populator adds `configuratorName` to the delegates condition (see below)
+5. EMF can now resolve your delegate when model elements are accessed
 
 When your bundle stops:
 
 1. OSGi DS deactivates your component
-2. The populator calls `Registry.INSTANCE.remove(configuratorName)`
-3. EMF can no longer resolve the delegate (subsequent access will fail or use a fallback)
+2. The populator removes `configuratorName` from the delegates condition
+3. The populator calls `Registry.INSTANCE.remove(configuratorName)`
+4. EMF can no longer resolve the delegate (subsequent access will fail or use a fallback)
+
+If several services claim the same `configuratorName`, the highest `service.ranking` wins, on a tie the lowest `service.id` (the older service). The populator logs a warning about the clash. When the winning service goes away, the next one takes its place and the URI stays in the condition. Changed service properties (ranking, name) are picked up without a restart.
+
+### Waiting for a Delegate: the Delegates Condition
+
+A component that needs a delegate must not reference the delegate **service** to find out whether it is available. The populator and the component both react to the same service registration, and SCR does not define their order, so the component may start before the delegate is in EMF's registry. EMF then reports every delegated constraint as violated, or caches "no derivation" for a feature.
+
+Instead, bind the delegates condition. The populators register one OSGi `Condition` with `osgi.condition.id=org.eclipse.fennec.emf.osgi.delegates` (`EMFNamespaces.DELEGATES_CONDITION_ID`) from start on. Its properties list the URIs that are in the registries, one multi-valued property per kind:
+
+| Condition property | `EMFNamespaces` constant | Delegate kind |
+|---|---|---|
+| `emf.validation.delegate` | `EMF_VALIDATION_DELEGATE` | `VALIDATION_DELEGATE` |
+| `emf.setting.delegate` | `EMF_SETTING_DELEGATE` | `SETTING_DELEGATE_FACTORY` |
+| `emf.invocation.delegate` | `EMF_INVOCATION_DELEGATE` | `OPERATION_INVOCATION_FACTORY` |
+| `emf.conversion.delegate` | `EMF_CONVERSION_DELEGATE` | `CONVERSION_DELEGATE_FACTORY` |
+
+Delegates and descriptors are listed the same way. A URI is added only after the delegate is in the registry, and removed before the delegate leaves it. The kinds are separate because one URI (for example OCL's) is often used for several kinds, and a validation delegate being present says nothing about the setting delegate.
+
+```java
+@Component
+public class MyConsumer {
+
+    @Reference(target = "(&(osgi.condition.id=org.eclipse.fennec.emf.osgi.delegates)"
+            + "(emf.validation.delegate=http://www.eclipse.org/emf/2002/Ecore/OCL)"
+            + "(emf.setting.delegate=http://www.eclipse.org/emf/2002/Ecore/OCL))")
+    private Condition delegatesReady;
+}
+```
+
+The reference is static and mandatory, so the component waits until both delegates are in the registries and is deactivated before either of them is removed. Delegates added or removed for other URIs only change the condition's properties: as long as the target still matches, the component is not restarted. The target can also be set from configuration (`delegatesReady.target`).
 
 ---
 
@@ -617,7 +649,7 @@ When your bundle stops:
 | Validation | No | — | Delegate is looked up on every `validate()` call |
 | Conversion | Yes | On `EDataType` | Factory must be registered before first `convertToString()`/`createFromString()` call |
 
-> **Important:** For the three cached delegate types, EMF creates the delegate lazily on first access and caches it on the model element object. If your factory is not yet registered when the first access happens, the delegate will be `null` and subsequent accesses will fail — even if the factory is registered later. Make sure your delegate service is available before any code accesses the annotated model elements.
+> **Important:** For the three cached delegate types, EMF creates the delegate lazily on first access and caches it on the model element object. If your factory is not yet registered when the first access happens, the delegate will be `null` and subsequent accesses will fail — even if the factory is registered later. Make sure your delegate service is available before any code accesses the annotated model elements; a consumer can wait for it with the [delegates condition](#waiting-for-a-delegate-the-delegates-condition).
 
 ### Lazy Loading with Descriptors
 
