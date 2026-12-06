@@ -88,7 +88,8 @@ public class FingerprintPropertyIntegrationTest {
 			@InjectService(cardinality = 0, filter = "(" + EMFNamespaces.EMF_MODEL_NSURI + "=" + VERSIONED_NS_URI
 					+ ")") ServiceAware<EPackage> versionedAware)
 			throws Exception {
-		assertThat(versionedAware.isEmpty()).isTrue();
+		// deleting a configuration unregisters its model asynchronously, e.g. one of the previous test
+		waitForServiceCount(versionedAware, 0, 10_000L);
 		Configuration config = dynamicModel("versioned-a.ecore");
 		try {
 			EPackage ePackage = versionedAware.waitForService(10_000L);
@@ -100,6 +101,7 @@ public class FingerprintPropertyIntegrationTest {
 					.isEqualTo(FingerprintHelper.fingerprint(ePackage));
 		} finally {
 			config.delete();
+			waitForServiceCount(versionedAware, 0, 10_000L);
 		}
 	}
 
@@ -112,7 +114,8 @@ public class FingerprintPropertyIntegrationTest {
 			@InjectService(cardinality = 0, filter = "(" + EMFNamespaces.EMF_MODEL_NSURI + "=" + VERSIONED_NS_URI
 					+ ")") ServiceAware<EPackage> versionedAware)
 			throws Exception {
-		assertThat(versionedAware.isEmpty()).isTrue();
+		// deleting a configuration unregisters its model asynchronously, e.g. one of the previous test
+		waitForServiceCount(versionedAware, 0, 10_000L);
 		Configuration configA = dynamicModel("versioned-a.ecore");
 		Configuration configB = dynamicModel("versioned-b.ecore");
 		try {
@@ -130,6 +133,7 @@ public class FingerprintPropertyIntegrationTest {
 		} finally {
 			configA.delete();
 			configB.delete();
+			waitForServiceCount(versionedAware, 0, 10_000L);
 		}
 	}
 
@@ -147,7 +151,7 @@ public class FingerprintPropertyIntegrationTest {
 	private static void waitForServiceCount(ServiceAware<EPackage> serviceAware, int expected, long timeoutMs)
 			throws InterruptedException {
 		long deadline = System.currentTimeMillis() + timeoutMs;
-		while (serviceAware.getServiceReferences().size() < expected) {
+		while (serviceAware.getServiceReferences().size() != expected) {
 			if (System.currentTimeMillis() > deadline) {
 				throw new AssertionError("expected " + expected + " services with nsURI " + VERSIONED_NS_URI + ", got "
 						+ serviceAware.getServiceReferences().size());
