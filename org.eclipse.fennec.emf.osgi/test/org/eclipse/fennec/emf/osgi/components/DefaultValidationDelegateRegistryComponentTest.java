@@ -12,12 +12,15 @@
  ********************************************************************/
 package org.eclipse.fennec.emf.osgi.components;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.eclipse.emf.ecore.EValidator.ValidationDelegate;
 import org.eclipse.emf.ecore.EValidator.ValidationDelegate.Descriptor;
@@ -29,6 +32,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.osgi.framework.Constants;
 
 /**
  * Tests for {@link DefaultValidationDelegateRegistryComponent}.
@@ -39,9 +43,7 @@ class DefaultValidationDelegateRegistryComponentTest {
 	private static final String DELEGATE_URI = "http://example.org/test/validation";
 
 	private DefaultValidationDelegateRegistryComponent component;
-
-	private final Map<String, Object> properties = Map.of(
-			EMFNamespaces.EMF_CONFIGURATOR_NAME, DELEGATE_URI);
+	private RecordingDelegateConditionUpdater condition;
 
 	@Mock
 	private ValidationDelegate delegate;
@@ -52,75 +54,91 @@ class DefaultValidationDelegateRegistryComponentTest {
 	@Mock
 	private Descriptor descriptor;
 
-	@Mock
-	private Descriptor anotherDescriptor;
-
 	@BeforeEach
 	void setUp() {
-		component = new DefaultValidationDelegateRegistryComponent();
+		condition = new RecordingDelegateConditionUpdater(Registry.INSTANCE);
+		component = new DefaultValidationDelegateRegistryComponent(condition);
 	}
 
 	@AfterEach
 	void tearDown() {
 		Registry.INSTANCE.remove(DELEGATE_URI);
+		assertEquals(List.of(), condition.violations());
+	}
+
+	private static Map<String, Object> properties(long serviceId, int ranking) {
+		return Map.of(EMFNamespaces.EMF_CONFIGURATOR_NAME, DELEGATE_URI, Constants.SERVICE_ID, serviceId,
+				Constants.SERVICE_RANKING, ranking);
 	}
 
 	@Test
-	void addDelegateRegistersInGlobalRegistry() {
-		component.addValidationDelegate(delegate, properties);
+	void addRegistersInGlobalRegistryAndCondition() {
+		component.addValidationDelegate(delegate, properties(1, 0));
 
 		assertSame(delegate, Registry.INSTANCE.get(DELEGATE_URI));
+		assertEquals(Set.of(DELEGATE_URI), condition.names(EMFNamespaces.EMF_VALIDATION_DELEGATE));
 	}
 
 	@Test
-	void removeDelegateUnregistersFromGlobalRegistry() {
-		component.addValidationDelegate(delegate, properties);
-		component.removeValidationDelegate(delegate, properties);
+	void removeUnregistersFromGlobalRegistryAndCondition() {
+		component.addValidationDelegate(delegate, properties(1, 0));
+		component.removeValidationDelegate(delegate, properties(1, 0));
 
 		assertNull(Registry.INSTANCE.get(DELEGATE_URI));
+		assertEquals(Set.of(), condition.names(EMFNamespaces.EMF_VALIDATION_DELEGATE));
 	}
 
 	@Test
-	void addDelegateReplacesExisting() {
-		component.addValidationDelegate(delegate, properties);
-		component.addValidationDelegate(anotherDelegate, properties);
+	void higherRankingWinsAndRunnerUpReturns() {
+		component.addValidationDelegate(delegate, properties(1, 0));
+		component.addValidationDelegate(anotherDelegate, properties(2, 10));
+		assertSame(anotherDelegate, Registry.INSTANCE.get(DELEGATE_URI));
 
+		component.removeValidationDelegate(anotherDelegate, properties(2, 10));
+		assertSame(delegate, Registry.INSTANCE.get(DELEGATE_URI));
+		assertEquals(Set.of(DELEGATE_URI), condition.names(EMFNamespaces.EMF_VALIDATION_DELEGATE));
+	}
+
+	@Test
+	void removingTheLoserKeepsTheWinner() {
+		component.addValidationDelegate(delegate, properties(1, 0));
+		component.addValidationDelegate(anotherDelegate, properties(2, 10));
+
+		component.removeValidationDelegate(delegate, properties(1, 0));
 		assertSame(anotherDelegate, Registry.INSTANCE.get(DELEGATE_URI));
 	}
 
-	// Note: EMF delegate registries resolve Descriptor via get(), calling getValidationDelegate().
-	// Since mocked descriptors return null, we use containsKey instead.
-
 	@Test
-	void addDescriptorRegistersInGlobalRegistry() {
-		component.addValidationDelegateDescriptor(descriptor, properties);
+	void updatedRankingChangesTheWinner() {
+		component.addValidationDelegate(delegate, properties(1, 0));
+		component.addValidationDelegate(anotherDelegate, properties(2, 0));
+		assertSame(delegate, Registry.INSTANCE.get(DELEGATE_URI));
 
-		assertTrue(Registry.INSTANCE.containsKey(DELEGATE_URI));
+		component.updatedValidationDelegate(anotherDelegate, properties(2, 10));
+		assertSame(anotherDelegate, Registry.INSTANCE.get(DELEGATE_URI));
 	}
 
-	@Test
-	void removeDescriptorUnregistersFromGlobalRegistry() {
-		component.addValidationDelegateDescriptor(descriptor, properties);
-		component.removeValidationDelegateDescriptor(descriptor, properties);
+	// EMF delegate registries resolve a Descriptor in get(); a mocked descriptor returns null,
+	// so containsKey is used for descriptors.
 
+	@Test
+	void descriptorRegistersAndUnregisters() {
+		component.addValidationDelegateDescriptor(descriptor, properties(1, 0));
+		assertTrue(Registry.INSTANCE.containsKey(DELEGATE_URI));
+		assertEquals(Set.of(DELEGATE_URI), condition.names(EMFNamespaces.EMF_VALIDATION_DELEGATE));
+
+		component.removeValidationDelegateDescriptor(descriptor, properties(1, 0));
 		assertFalse(Registry.INSTANCE.containsKey(DELEGATE_URI));
-	}
-
-	@Test
-	void addDescriptorReplacesExisting() {
-		component.addValidationDelegateDescriptor(descriptor, properties);
-		component.addValidationDelegateDescriptor(anotherDescriptor, properties);
-
-		assertTrue(Registry.INSTANCE.containsKey(DELEGATE_URI));
+		assertEquals(Set.of(), condition.names(EMFNamespaces.EMF_VALIDATION_DELEGATE));
 	}
 
 	@Test
 	void delegateAndDescriptorShareRegistryKey() {
-		component.addValidationDelegate(delegate, properties);
-		assertTrue(Registry.INSTANCE.containsKey(DELEGATE_URI));
+		component.addValidationDelegate(delegate, properties(1, 0));
+		component.addValidationDelegateDescriptor(descriptor, properties(2, 0));
+		component.removeValidationDelegate(delegate, properties(1, 0));
 
-		// descriptor replaces delegate under same key
-		component.addValidationDelegateDescriptor(descriptor, properties);
 		assertTrue(Registry.INSTANCE.containsKey(DELEGATE_URI));
+		assertEquals(Set.of(DELEGATE_URI), condition.names(EMFNamespaces.EMF_VALIDATION_DELEGATE));
 	}
 }

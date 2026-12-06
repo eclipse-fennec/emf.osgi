@@ -12,12 +12,15 @@
  ********************************************************************/
 package org.eclipse.fennec.emf.osgi.components;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.eclipse.emf.ecore.EDataType.Internal.ConversionDelegate.Factory;
 import org.eclipse.emf.ecore.EDataType.Internal.ConversionDelegate.Factory.Descriptor;
@@ -29,6 +32,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.osgi.framework.Constants;
 
 /**
  * Tests for {@link DefaultConversionDelegateRegistryComponent}.
@@ -39,9 +43,7 @@ class DefaultConversionDelegateRegistryComponentTest {
 	private static final String DELEGATE_URI = "http://example.org/test/conversion";
 
 	private DefaultConversionDelegateRegistryComponent component;
-
-	private final Map<String, Object> properties = Map.of(
-			EMFNamespaces.EMF_CONFIGURATOR_NAME, DELEGATE_URI);
+	private RecordingDelegateConditionUpdater condition;
 
 	@Mock
 	private Factory factory;
@@ -52,75 +54,91 @@ class DefaultConversionDelegateRegistryComponentTest {
 	@Mock
 	private Descriptor descriptor;
 
-	@Mock
-	private Descriptor anotherDescriptor;
-
 	@BeforeEach
 	void setUp() {
-		component = new DefaultConversionDelegateRegistryComponent();
+		condition = new RecordingDelegateConditionUpdater(Registry.INSTANCE);
+		component = new DefaultConversionDelegateRegistryComponent(condition);
 	}
 
 	@AfterEach
 	void tearDown() {
 		Registry.INSTANCE.remove(DELEGATE_URI);
+		assertEquals(List.of(), condition.violations());
+	}
+
+	private static Map<String, Object> properties(long serviceId, int ranking) {
+		return Map.of(EMFNamespaces.EMF_CONFIGURATOR_NAME, DELEGATE_URI, Constants.SERVICE_ID, serviceId,
+				Constants.SERVICE_RANKING, ranking);
 	}
 
 	@Test
-	void addFactoryRegistersInGlobalRegistry() {
-		component.addConversionDelegateFactory(factory, properties);
+	void addRegistersInGlobalRegistryAndCondition() {
+		component.addConversionDelegateFactory(factory, properties(1, 0));
 
 		assertSame(factory, Registry.INSTANCE.get(DELEGATE_URI));
+		assertEquals(Set.of(DELEGATE_URI), condition.names(EMFNamespaces.EMF_CONVERSION_DELEGATE));
 	}
 
 	@Test
-	void removeFactoryUnregistersFromGlobalRegistry() {
-		component.addConversionDelegateFactory(factory, properties);
-		component.removeConversionDelegateFactory(factory, properties);
+	void removeUnregistersFromGlobalRegistryAndCondition() {
+		component.addConversionDelegateFactory(factory, properties(1, 0));
+		component.removeConversionDelegateFactory(factory, properties(1, 0));
 
 		assertNull(Registry.INSTANCE.get(DELEGATE_URI));
+		assertEquals(Set.of(), condition.names(EMFNamespaces.EMF_CONVERSION_DELEGATE));
 	}
 
 	@Test
-	void addFactoryReplacesExisting() {
-		component.addConversionDelegateFactory(factory, properties);
-		component.addConversionDelegateFactory(anotherFactory, properties);
+	void higherRankingWinsAndRunnerUpReturns() {
+		component.addConversionDelegateFactory(factory, properties(1, 0));
+		component.addConversionDelegateFactory(anotherFactory, properties(2, 10));
+		assertSame(anotherFactory, Registry.INSTANCE.get(DELEGATE_URI));
 
+		component.removeConversionDelegateFactory(anotherFactory, properties(2, 10));
+		assertSame(factory, Registry.INSTANCE.get(DELEGATE_URI));
+		assertEquals(Set.of(DELEGATE_URI), condition.names(EMFNamespaces.EMF_CONVERSION_DELEGATE));
+	}
+
+	@Test
+	void removingTheLoserKeepsTheWinner() {
+		component.addConversionDelegateFactory(factory, properties(1, 0));
+		component.addConversionDelegateFactory(anotherFactory, properties(2, 10));
+
+		component.removeConversionDelegateFactory(factory, properties(1, 0));
 		assertSame(anotherFactory, Registry.INSTANCE.get(DELEGATE_URI));
 	}
 
-	// Note: EMF delegate registries resolve Descriptor via get(), calling getFactory().
-	// Since mocked descriptors return null, we use containsKey instead.
-
 	@Test
-	void addDescriptorRegistersInGlobalRegistry() {
-		component.addConversionDelegateDescriptor(descriptor, properties);
+	void updatedRankingChangesTheWinner() {
+		component.addConversionDelegateFactory(factory, properties(1, 0));
+		component.addConversionDelegateFactory(anotherFactory, properties(2, 0));
+		assertSame(factory, Registry.INSTANCE.get(DELEGATE_URI));
 
-		assertTrue(Registry.INSTANCE.containsKey(DELEGATE_URI));
+		component.updatedConversionDelegateFactory(anotherFactory, properties(2, 10));
+		assertSame(anotherFactory, Registry.INSTANCE.get(DELEGATE_URI));
 	}
 
-	@Test
-	void removeDescriptorUnregistersFromGlobalRegistry() {
-		component.addConversionDelegateDescriptor(descriptor, properties);
-		component.removeConversionDelegateDescriptor(descriptor, properties);
+	// EMF delegate registries resolve a Descriptor in get(); a mocked descriptor returns null,
+	// so containsKey is used for descriptors.
 
+	@Test
+	void descriptorRegistersAndUnregisters() {
+		component.addConversionDelegateDescriptor(descriptor, properties(1, 0));
+		assertTrue(Registry.INSTANCE.containsKey(DELEGATE_URI));
+		assertEquals(Set.of(DELEGATE_URI), condition.names(EMFNamespaces.EMF_CONVERSION_DELEGATE));
+
+		component.removeConversionDelegateDescriptor(descriptor, properties(1, 0));
 		assertFalse(Registry.INSTANCE.containsKey(DELEGATE_URI));
+		assertEquals(Set.of(), condition.names(EMFNamespaces.EMF_CONVERSION_DELEGATE));
 	}
 
 	@Test
-	void addDescriptorReplacesExisting() {
-		component.addConversionDelegateDescriptor(descriptor, properties);
-		component.addConversionDelegateDescriptor(anotherDescriptor, properties);
+	void delegateAndDescriptorShareRegistryKey() {
+		component.addConversionDelegateFactory(factory, properties(1, 0));
+		component.addConversionDelegateDescriptor(descriptor, properties(2, 0));
+		component.removeConversionDelegateFactory(factory, properties(1, 0));
 
 		assertTrue(Registry.INSTANCE.containsKey(DELEGATE_URI));
-	}
-
-	@Test
-	void factoryAndDescriptorShareRegistryKey() {
-		component.addConversionDelegateFactory(factory, properties);
-		assertTrue(Registry.INSTANCE.containsKey(DELEGATE_URI));
-
-		// descriptor replaces factory under same key
-		component.addConversionDelegateDescriptor(descriptor, properties);
-		assertTrue(Registry.INSTANCE.containsKey(DELEGATE_URI));
+		assertEquals(Set.of(DELEGATE_URI), condition.names(EMFNamespaces.EMF_CONVERSION_DELEGATE));
 	}
 }

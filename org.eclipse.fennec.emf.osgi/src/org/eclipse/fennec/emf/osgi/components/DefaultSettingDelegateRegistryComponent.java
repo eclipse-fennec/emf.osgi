@@ -12,16 +12,14 @@
  ********************************************************************/
 package org.eclipse.fennec.emf.osgi.components;
 
-import static java.util.Objects.nonNull;
-
 import java.util.Map;
-import java.util.logging.Logger;
 
 import org.eclipse.emf.ecore.EStructuralFeature.Internal.SettingDelegate.Factory;
 import org.eclipse.emf.ecore.EStructuralFeature.Internal.SettingDelegate.Factory.Descriptor;
 import org.eclipse.emf.ecore.EStructuralFeature.Internal.SettingDelegate.Factory.Registry;
 import org.eclipse.fennec.emf.osgi.constants.EMFNamespaces;
 import org.osgi.annotation.versioning.ProviderType;
+import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.component.annotations.ReferenceCardinality;
@@ -34,6 +32,11 @@ import org.osgi.service.component.annotations.ReferencePolicy;
  * Services must carry service properties
  * {@code emf.configuratorType = SETTING_DELEGATE_FACTORY} and an {@code emf.configuratorName}
  * matching the delegate URI (e.g. {@code "http://www.eclipse.org/emf/2002/Ecore/OCL"}).
+ * <p>
+ * If several services claim the same URI, the highest {@code service.ranking} wins, on a tie the
+ * lowest {@code service.id}. The registered URIs are listed in the property
+ * {@value EMFNamespaces#EMF_SETTING_DELEGATE} of the delegates condition
+ * ({@value EMFNamespaces#DELEGATES_CONDITION_ID}).
  *
  * @author Mark Hoffmann
  * @since 20.02.2026
@@ -43,40 +46,46 @@ import org.osgi.service.component.annotations.ReferencePolicy;
 @ProviderType
 public class DefaultSettingDelegateRegistryComponent {
 
-	private static final Logger LOG = Logger.getLogger(DefaultSettingDelegateRegistryComponent.class.getName());
-
 	public static final String NAME = "DefaultSettingDelegateRegistry";
 	public static final String TARGET = "(" + EMFNamespaces.EMF_CONFIGURATOR_TYPE + "=SETTING_DELEGATE_FACTORY)";
 
-	private final Registry registry = Registry.INSTANCE;
+	private final DelegateRegistryEntries entries;
 
-	@Reference(policy = ReferencePolicy.DYNAMIC, cardinality = ReferenceCardinality.MULTIPLE, target = TARGET)
+	/**
+	 * Creates a new instance.
+	 * @param condition the updater of the delegates condition
+	 */
+	@Activate
+	public DefaultSettingDelegateRegistryComponent(@Reference(name = "delegateCondition") DelegateConditionUpdater condition) {
+		entries = new DelegateRegistryEntries(Registry.INSTANCE, EMFNamespaces.EMF_SETTING_DELEGATE, condition,
+				"setting delegate factory");
+	}
+
+	@Reference(policy = ReferencePolicy.DYNAMIC, cardinality = ReferenceCardinality.MULTIPLE, target = TARGET,
+			unbind = "removeSettingDelegateFactory", updated = "updatedSettingDelegateFactory")
 	public void addSettingDelegateFactory(Factory factory, Map<String, Object> properties) {
-		String name = (String) properties.get(EMFNamespaces.EMF_CONFIGURATOR_NAME);
-		Object recent = registry.put(name, factory);
-		if (nonNull(recent)) {
-			LOG.info(() -> String.format(
-					"A setting delegate factory '%s' for '%s' was already registered and is now replaced by a new one",
-					recent, name));
-		}
+		entries.bind(factory, properties);
+	}
+
+	public void updatedSettingDelegateFactory(Factory factory, Map<String, Object> properties) {
+		entries.bind(factory, properties);
 	}
 
 	public void removeSettingDelegateFactory(Factory factory, Map<String, Object> properties) {
-		registry.remove(properties.get(EMFNamespaces.EMF_CONFIGURATOR_NAME));
+		entries.unbind(properties);
 	}
 
-	@Reference(policy = ReferencePolicy.DYNAMIC, cardinality = ReferenceCardinality.MULTIPLE, target = TARGET)
+	@Reference(policy = ReferencePolicy.DYNAMIC, cardinality = ReferenceCardinality.MULTIPLE, target = TARGET,
+			unbind = "removeSettingDelegateDescriptor", updated = "updatedSettingDelegateDescriptor")
 	public void addSettingDelegateDescriptor(Descriptor descriptor, Map<String, Object> properties) {
-		String name = (String) properties.get(EMFNamespaces.EMF_CONFIGURATOR_NAME);
-		Object recent = registry.put(name, descriptor);
-		if (nonNull(recent)) {
-			LOG.info(() -> String.format(
-					"A setting delegate factory descriptor '%s' for '%s' was already registered and is now replaced by a new one",
-					recent, name));
-		}
+		entries.bind(descriptor, properties);
+	}
+
+	public void updatedSettingDelegateDescriptor(Descriptor descriptor, Map<String, Object> properties) {
+		entries.bind(descriptor, properties);
 	}
 
 	public void removeSettingDelegateDescriptor(Descriptor descriptor, Map<String, Object> properties) {
-		registry.remove(properties.get(EMFNamespaces.EMF_CONFIGURATOR_NAME));
+		entries.unbind(properties);
 	}
 }
