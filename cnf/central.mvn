@@ -90,5 +90,5 @@ org.eclipse.emf:org.eclipse.emf.codegen:2.30.0
 org.eclipse.emf:org.eclipse.emf.ecore:2.44.0
 org.eclipse.emf:org.eclipse.emf.common:2.47.0
 org.eclipse.fennec.bnd:org.eclipse.fennec.bnd.library:0.0.10
-org.eclipse.fennec.bnd:org.eclipse.fennec.osgitest.bnd.library:0.0.9
-org.eclipse.fennec.bnd:org.eclipse.fennec.jacoco.bnd.library:0.0.9
+org.eclipse.fennec.bnd:org.eclipse.fennec.osgitest.bnd.library:0.1.0-SNAPSHOT
+org.eclipse.fennec.bnd:org.eclipse.fennec.jacoco.bnd.library:0.1.0-SNAPSHOT
